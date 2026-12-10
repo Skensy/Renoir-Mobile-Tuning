@@ -1,9 +1,6 @@
 ﻿using System;
-using System.Collections.Generic;
-using System.Linq;
 using System.Management;
-using System.Text;
-using System.Threading.Tasks;
+using System.Text.RegularExpressions;
 
 namespace RyzenSMUBackend
 {
@@ -23,58 +20,72 @@ namespace RyzenSMUBackend
         //VERMEER - 6
         //CEZANNE/BARCELO - 7
         //REMBRANDT - 8
-        //PHEONIX - 9
+        //PHOENIX - 9
         //RAPHAEL/DRAGON RANGE - 10
 
         public static void SetFam()
         {
-            ManagementObjectSearcher myProcessorObject = new ManagementObjectSearcher("select * from Win32_Processor");
-            foreach (ManagementObject obj in myProcessorObject.Get())
+            using (ManagementObjectSearcher myProcessorObject = new ManagementObjectSearcher("select Caption from Win32_Processor"))
             {
-                CPUModel = obj["Caption"].ToString();
+                foreach (ManagementObject obj in myProcessorObject.Get())
+                {
+                    if (obj["Caption"] != null)
+                    {
+                        CPUModel = obj["Caption"].ToString();
+                    }
+                }
             }
-
 
             FAMID = 99999;
 
-            if (CPUModel.Contains("Model " + Convert.ToString(17)))
-            {
-                FAMID = 0; //RAVEN
-            }
+            Match familyMatch = Regex.Match(CPUModel, @"\bFamily\s+(\d+)\b", RegexOptions.IgnoreCase);
+            Match modelMatch = Regex.Match(CPUModel, @"\bModel\s+(\d+)\b", RegexOptions.IgnoreCase);
 
-            if (CPUModel.Contains("Model " + Convert.ToString(24)))
+            if (familyMatch.Success && modelMatch.Success &&
+                int.TryParse(familyMatch.Groups[1].Value, out int family) &&
+                int.TryParse(modelMatch.Groups[1].Value, out int model))
             {
-                FAMID = 1; //PICASSO
-            }
-
-            if (CPUModel.Contains("Model " + Convert.ToString(32)))
-            {
-                FAMID = 2; //DALI
-            }
-
-            if (CPUModel.Contains("Model " + Convert.ToString(33)))
-            {
-                FAMID = 6; //VERMEER
-            }
-
-            if (CPUModel.Contains("Model " + Convert.ToString(96)) || CPUModel.Contains("Model " + Convert.ToString(104)))
-            {
-                FAMID = 3; //RENOIR/LUCIENNE
-            }
-
-            if (CPUModel.Contains("Model " + Convert.ToString(144)))
-            {
-                FAMID = 5; //VANGOGH
-            }
-
-            if (CPUModel.Contains("Model " + Convert.ToString(80)))
-            {
-                FAMID = 7; //CEZANNE/BARCELO
-            }
-
-            if (CPUModel.Contains("Model " + Convert.ToString(64)) || CPUModel.Contains("Model " + Convert.ToString(68)))
-            {
-                FAMID = 8; //REMBRANDT
+                if (family == 23) // Zen / Zen+ / Zen 2 (0x17)
+                {
+                    switch (model)
+                    {
+                        case 17:
+                            FAMID = 0; // RAVEN
+                            break;
+                        case 24:
+                            FAMID = 1; // PICASSO
+                            break;
+                        case 32:
+                            FAMID = 2; // DALI
+                            break;
+                        case 96:
+                        case 104:
+                            FAMID = 3; // RENOIR/LUCIENNE
+                            break;
+                        case 113:
+                            FAMID = 4; // MATISSE
+                            break;
+                        case 144:
+                            FAMID = 5; // VANGOGH
+                            break;
+                    }
+                }
+                else if (family == 25) // Zen 3 / Zen 4 (0x19)
+                {
+                    switch (model)
+                    {
+                        case 33:
+                            FAMID = 6; // VERMEER
+                            break;
+                        case 64:
+                        case 68:
+                            FAMID = 8; // REMBRANDT
+                            break;
+                        case 80:
+                            FAMID = 7; // CEZANNE/BARCELO
+                            break;
+                    }
+                }
             }
 
             Addresses.SetAddresses();

@@ -80,7 +80,7 @@ namespace RyzenSmu
         
 
     }
-    class Smu
+    class Smu : IDisposable
     {
         
 
@@ -95,17 +95,13 @@ namespace RyzenSmu
             {
                 GetPhysLong((UIntPtr)(Address + Offset * 4), out Data);
             }
-            catch(Exception e)
+            catch (Exception)
             {
-                String ExeptionMSG = $"Error Reading Address 0x{Address:X8} + 0x{Offset:X4}";
-                //MessageBox.Show(ExeptionMSG);
+                return 0f;
             }
 
-            byte[] bytes = new byte[4];
-            bytes = BitConverter.GetBytes(Data);
-
+            byte[] bytes = BitConverter.GetBytes(Data);
             float PmData = BitConverter.ToSingle(bytes, 0);
-            //Console.WriteLine($"0x{Address + Offset * 4,8:X8} | {PmData:F}");
             return PmData;
         }
 
@@ -133,53 +129,64 @@ namespace RyzenSmu
 
         
         Ols RyzenNbAccesss;
-        
+        private bool isInitialized;
+        private bool isDisposed;
 
         public Smu(bool EnableDebug)
         {
             ShowDebug = EnableDebug;
             RyzenNbAccesss = new Ols();
 
-            // Check WinRing0 status
+            // Check WinRing0 library load status before calling DLL delegates
+            switch (RyzenNbAccesss.GetStatus())
+            {
+                case (uint)Ols.Status.NO_ERROR:
+                    isInitialized = true;
+                    break;
+                case (uint)Ols.Status.DLL_NOT_FOUND:
+                    throw new ApplicationException("WinRing DLL_NOT_FOUND");
+                case (uint)Ols.Status.DLL_INCORRECT_VERSION:
+                    throw new ApplicationException("WinRing DLL_INCORRECT_VERSION");
+                case (uint)Ols.Status.DLL_INITIALIZE_ERROR:
+                    throw new ApplicationException("WinRing DLL_INITIALIZE_ERROR");
+            }
+
+            // Check WinRing0 driver status
             switch (RyzenNbAccesss.GetDllStatus())
             {
                 case (uint)Ols.OlsDllStatus.OLS_DLL_NO_ERROR:
-                    if (ShowDebug)
-                    {
-                        //MessageBox.Show("Ols Dll is OK.", "Ols.OlsDllStatus:");
-                    }
                     break;
                 case (uint)Ols.OlsDllStatus.OLS_DLL_DRIVER_NOT_LOADED:
-                    //MessageBox.Show("WinRing OLS_DRIVER_NOT_LOADED", "Ols.OlsDllStatus:");
                     throw new ApplicationException("WinRing OLS_DRIVER_NOT_LOADED");
-
                 case (uint)Ols.OlsDllStatus.OLS_DLL_UNSUPPORTED_PLATFORM:
-                    //MessageBox.Show("WinRing OLS_UNSUPPORTED_PLATFORM", "Ols.OlsDllStatus:");
                     throw new ApplicationException("WinRing OLS_UNSUPPORTED_PLATFORM");
-
                 case (uint)Ols.OlsDllStatus.OLS_DLL_DRIVER_NOT_FOUND:
-                    //MessageBox.Show("WinRing OLS_DLL_DRIVER_NOT_FOUND", "Ols.OlsDllStatus:");
                     throw new ApplicationException("WinRing OLS_DLL_DRIVER_NOT_FOUND");
-
                 case (uint)Ols.OlsDllStatus.OLS_DLL_DRIVER_UNLOADED:
-                    //MessageBox.Show("WinRing OLS_DLL_DRIVER_UNLOADED", "Ols.OlsDllStatus:");
                     throw new ApplicationException("WinRing OLS_DLL_DRIVER_UNLOADED");
-
                 case (uint)Ols.OlsDllStatus.OLS_DLL_DRIVER_NOT_LOADED_ON_NETWORK:
-                    //MessageBox.Show("WinRing DRIVER_NOT_LOADED_ON_NETWORK", "Ols.OlsDllStatus:");
                     throw new ApplicationException("WinRing DRIVER_NOT_LOADED_ON_NETWORK");
-
                 case (uint)Ols.OlsDllStatus.OLS_DLL_UNKNOWN_ERROR:
-                    //MessageBox.Show("WinRing OLS_DLL_UNKNOWN_ERROR", "Ols.OlsDllStatus:");
                     throw new ApplicationException("WinRing OLS_DLL_UNKNOWN_ERROR");
             }
-            
         }
 
         public void Initialize()
         {
-            amdSmuMutex = new Mutex();
-            RyzenNbAccesss.InitializeOls();
+            if (isDisposed)
+            {
+                RyzenNbAccesss = new Ols();
+                isDisposed = false;
+                isInitialized = (RyzenNbAccesss.GetStatus() == (uint)Ols.Status.NO_ERROR);
+            }
+
+            if (!isInitialized && RyzenNbAccesss.InitializeOls != null)
+            {
+                if (RyzenNbAccesss.InitializeOls() != 0)
+                {
+                    isInitialized = true;
+                }
+            }
 
             // Check WinRing0 status
             switch (RyzenNbAccesss.GetStatus())
@@ -187,26 +194,17 @@ namespace RyzenSmu
                 case (uint)Ols.Status.NO_ERROR:
                     if (ShowDebug)
                     {
-                        //MessageBox.Show("Ols is OK.", "Ols.Status:");
                         ShowDebug = false;
                     }
                     break;
                 case (uint)Ols.Status.DLL_NOT_FOUND:
-                    //MessageBox.Show("WinRing Status: DLL_NOT_FOUND", "Ols.Status:");
                     throw new ApplicationException("WinRing DLL_NOT_FOUND");
-                    break;
                 case (uint)Ols.Status.DLL_INCORRECT_VERSION:
-                    //MessageBox.Show("WinRing Status: DLL_INCORRECT_VERSION", "Ols.Status:");
                     throw new ApplicationException("WinRing DLL_INCORRECT_VERSION");
-                    break;
                 case (uint)Ols.Status.DLL_INITIALIZE_ERROR:
-                    //MessageBox.Show("WinRing Status: DLL_INITIALIZE_ERROR", "Ols.Status:");
                     throw new ApplicationException("WinRing DLL_INITIALIZE_ERROR");
-                    break;
                 default:
                     break;
-
-
             }
         }
         public uint GetCpuId()
@@ -221,7 +219,21 @@ namespace RyzenSmu
 
         public void Deinitialize()
         {
-            RyzenNbAccesss.DeinitializeOls();
+            if (isInitialized && RyzenNbAccesss != null && RyzenNbAccesss.DeinitializeOls != null)
+            {
+                RyzenNbAccesss.DeinitializeOls();
+                isInitialized = false;
+            }
+        }
+
+        public void Dispose()
+        {
+            if (!isDisposed)
+            {
+                RyzenNbAccesss?.Dispose();
+                isInitialized = false;
+                isDisposed = true;
+            }
         }
 
 
@@ -241,7 +253,7 @@ namespace RyzenSmu
 
         public bool ShowDebug { get; set; }
 
-        private static Mutex amdSmuMutex;
+        private static readonly Mutex amdSmuMutex = new Mutex();
         private const ushort SMU_TIMEOUT = 8192;
 
         public Status SendMp1(uint message, ref uint[] arguments)
@@ -261,6 +273,11 @@ namespace RyzenSmu
 
         public Status SendMsg(uint SMU_ADDR_MSG, uint SMU_ADDR_RSP, uint SMU_ADDR_ARG, uint msg, ref uint[] args)
         {
+            if (SMU_ADDR_MSG == 0 || SMU_ADDR_RSP == 0 || SMU_ADDR_ARG == 0)
+            {
+                return Status.UNKNOWN_CMD;
+            }
+
             ushort timeout = SMU_TIMEOUT;
             uint[] cmdArgs = new uint[6];
             int argsLength = args.Length;
@@ -272,7 +289,12 @@ namespace RyzenSmu
             for (int i = 0; i < argsLength; ++i)
                 cmdArgs[i] = args[i];
 
-            if (amdSmuMutex.WaitOne(5000))
+            if (!amdSmuMutex.WaitOne(5000))
+            {
+                return Status.CMD_REJECTED_BUSY;
+            }
+
+            try
             {
                 // Clear response register
                 bool temp;
@@ -282,7 +304,6 @@ namespace RyzenSmu
 
                 if (timeout == 0)
                 {
-                    amdSmuMutex.ReleaseMutex();
                     SmuReadReg(SMU_ADDR_RSP, ref status);
                     return (Status)status;
                 }
@@ -297,20 +318,21 @@ namespace RyzenSmu
                 // Wait done
                 if (!SmuWaitDone(SMU_ADDR_RSP))
                 {
-                    amdSmuMutex.ReleaseMutex();
                     SmuReadReg(SMU_ADDR_RSP, ref status);
                     return (Status)status;
                 }
 
                 // Read back args
-                for (int i = 0; i < args.Length; ++i)
+                for (int i = 0; i < argsLength; ++i)
                     SmuReadReg(SMU_ADDR_ARG + (uint)(i * 4), ref args[i]);
+
+                SmuReadReg(SMU_ADDR_RSP, ref status);
+                return (Status)status;
             }
-
-            amdSmuMutex.ReleaseMutex();
-            SmuReadReg(SMU_ADDR_RSP, ref status);
-
-            return (Status)status;
+            finally
+            {
+                amdSmuMutex.ReleaseMutex();
+            }
         }
 
         public bool SmuWaitDone(uint SMU_ADDR_RSP)
@@ -321,7 +343,7 @@ namespace RyzenSmu
 
             do
                 res = SmuReadReg(SMU_ADDR_RSP, ref data);
-            while ((!res || data != 1) && --timeout > 0);
+            while ((!res || data == 0) && --timeout > 0);
 
             if (timeout == 0 || data != 1) res = false;
 

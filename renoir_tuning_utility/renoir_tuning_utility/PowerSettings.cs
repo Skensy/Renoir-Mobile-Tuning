@@ -1,9 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
-using System.Windows.Forms;
+using System;
 using RyzenSmu;
 using RyzenSMUBackend;
 
@@ -20,15 +15,15 @@ namespace PowerSettings
         public UInt32 SlowTimeOffset { get; set; }
         public UInt32 FastLimitOffset { get; set; }
         public UInt32 MaxCurrentLimitOffset { get; set; }
+        public UInt32 SstLimitOffset { get; set; }
         public UInt32 GfxClkOffset { get; set; }
-
     }
 
     public class PowerSetting
     {
         public String Name { get; set; }
         public UInt32 SettingsVersion { get; protected set; }
-        
+
         public UInt32 TctlTemp { get; set; }
         public UInt32 StapmLimit { get; set; }
         public UInt32 SlowTime { get; set; }
@@ -41,9 +36,24 @@ namespace PowerSettings
         public UInt32 GfxClk { get; set; }
         public bool SmartReapply { get; set; }
 
+        public bool ApplyStapmLimit { get; set; } = true;
+        public bool ApplyFastLimit { get; set; } = true;
+        public bool ApplySlowLimit { get; set; } = true;
+        public bool ApplySlowTime { get; set; } = true;
+        public bool ApplyStapmTime { get; set; } = true;
+        public bool ApplyTctlTemp { get; set; } = true;
+        public bool ApplyCurrentLimit { get; set; } = true;
+        public bool ApplyMaxCurrentLimit { get; set; } = true;
+        public bool ApplySstLimit { get; set; } = true;
+        public bool ApplyGfxClk { get; set; } = false;
+
         public PmTableVersion TableInfo;
 
-        public PowerSetting( UInt32 TableVersion)
+        public PowerSetting() : this(0)
+        {
+        }
+
+        public PowerSetting(UInt32 TableVersion)
         {
             Name = "";
             SettingsVersion = 1;
@@ -53,18 +63,19 @@ namespace PowerSettings
             StapmLimit = 0;
             SlowTime = 0;
             StapmTime = 0;
-            
+
             TctlTemp = 0;
             CurrentLimit = 0;
             MaxCurrentLimit = 0;
+            SstLimit = 0;
+            GfxClk = 0;
 
             TableInfo = new PmTableVersion();
             TableInfo.TableVersion = TableVersion;
-            if(!Init())
+            if (!Init())
             {
                 Name = "invalid";
             }
-
         }
 
         private bool Init()
@@ -75,8 +86,11 @@ namespace PowerSettings
             TableInfo.CurrentLimitOffset = 0x8;
             TableInfo.MaxCurrentLimitOffset = 0xC;
             TableInfo.TctlTempOffset = 0x10;
+            TableInfo.SstLimitOffset = 0x16;
+
             switch (TableInfo.TableVersion)
             {
+                case (UInt32)0x00370003:
                 case (UInt32)0x00370004:
                     TableInfo.StapmTimeOffset = 0x220;
                     TableInfo.SlowTimeOffset = 0x221;
@@ -90,151 +104,147 @@ namespace PowerSettings
             }
             return true;
         }
+
         public bool CheckAndReapply(UInt32 Address)
         {
-            Smu RyzenAccess = new Smu(false);
+            if (Address == 0 || TableInfo == null)
+            {
+                return false;
+            }
 
-            RyzenAccess.Initialize();
+            int reappliedCount = 0;
 
-            //String exe = Directory.GetCurrentDirectory() + "\\smu-tool\\smu-tool.exe";
-
-            int i = 0;
-            uint[] Args = new uint[6];
-            uint Msg = 0x0;
-
-            if (Convert.ToUInt32((float)Smu.ReadFloat(Address, TableInfo.StapmLimitOffset)) != StapmLimit)
+            // Power limits in PMTable are in Watts; settings store milliwatts (* 1000)
+            if (ApplyStapmLimit && StapmLimit > 0 &&
+                Math.Abs(Smu.ReadFloat(Address, TableInfo.StapmLimitOffset) * 1000f - StapmLimit) >= 50f)
             {
                 SendCommand.set_stapm_limit(StapmLimit);
-                i++;
+                reappliedCount++;
             }
 
-            if (Convert.ToUInt32((float)Smu.ReadFloat(Address, TableInfo.FastLimitOffset)) != FastLimit)
+            if (ApplyFastLimit && FastLimit > 0 &&
+                Math.Abs(Smu.ReadFloat(Address, TableInfo.FastLimitOffset) * 1000f - FastLimit) >= 50f)
             {
                 SendCommand.set_fast_limit(FastLimit);
-                i++;
+                reappliedCount++;
             }
 
-            if (Convert.ToUInt32((float)Smu.ReadFloat(Address, TableInfo.SlowLimitOffset)) != SlowLimit)
+            if (ApplySlowLimit && SlowLimit > 0 &&
+                Math.Abs(Smu.ReadFloat(Address, TableInfo.SlowLimitOffset) * 1000f - SlowLimit) >= 50f)
             {
                 SendCommand.set_slow_limit(SlowLimit);
-                i++;
+                reappliedCount++;
             }
 
-            if (Convert.ToUInt32((float)Smu.ReadFloat(Address, TableInfo.SlowTimeOffset)) != SlowTime)
+            // Time limits in PMTable and settings are both in seconds
+            if (ApplySlowTime && SlowTime > 0 && TableInfo.SlowTimeOffset > 0 &&
+                Math.Abs(Smu.ReadFloat(Address, TableInfo.SlowTimeOffset) - SlowTime) >= 0.5f)
             {
                 SendCommand.set_slow_time(SlowTime);
-                i++;
+                reappliedCount++;
             }
 
-            if (Convert.ToUInt32((float)Smu.ReadFloat(Address, TableInfo.StapmTimeOffset)) != StapmTime)
+            if (ApplyStapmTime && StapmTime > 0 && TableInfo.StapmTimeOffset > 0 &&
+                Math.Abs(Smu.ReadFloat(Address, TableInfo.StapmTimeOffset) - StapmTime) >= 0.5f)
             {
                 SendCommand.set_stapm_time(StapmTime);
-                i++;
+                reappliedCount++;
             }
 
-            if (Convert.ToUInt32((float)Smu.ReadFloat(Address, TableInfo.TctlTempOffset)) != TctlTemp)
+            // TctlTemp in PMTable and settings are both in Celsius
+            if (ApplyTctlTemp && TctlTemp > 0 &&
+                Math.Abs(Smu.ReadFloat(Address, TableInfo.TctlTempOffset) - TctlTemp) >= 0.5f)
             {
                 SendCommand.set_tctl_temp(TctlTemp);
-                i++;
+                reappliedCount++;
             }
 
-            if (Convert.ToUInt32((float)Smu.ReadFloat(Address, TableInfo.CurrentLimitOffset)) != CurrentLimit)
+            // Current limits in PMTable are in Amps; settings store milliamps (* 1000)
+            if (ApplyCurrentLimit && CurrentLimit > 0 &&
+                Math.Abs(Smu.ReadFloat(Address, TableInfo.CurrentLimitOffset) * 1000f - CurrentLimit) >= 500f)
             {
                 SendCommand.set_vrm_current(CurrentLimit);
-                i++;
+                reappliedCount++;
             }
 
-            if (Convert.ToUInt32((float)Smu.ReadFloat(Address, TableInfo.MaxCurrentLimitOffset)) != MaxCurrentLimit)
+            if (ApplyMaxCurrentLimit && MaxCurrentLimit > 0 &&
+                Math.Abs(Smu.ReadFloat(Address, TableInfo.MaxCurrentLimitOffset) * 1000f - MaxCurrentLimit) >= 500f)
             {
                 SendCommand.set_vrmmax_current(MaxCurrentLimit);
-                i++;
+                reappliedCount++;
             }
-            /*
-             * IF "%Stapm%" NEQ "" smu-tool.exe -m --message=0x14 --arg0=%Stapm%000
-             * IF "%Fast%" NEQ "" smu-tool.exe -m --message=0x15 --arg0=%Fast%000
-             * IF "%Slow%" NEQ "" smu-tool.exe -m --message=0x16 --arg0=%Slow%000
-             * IF "%SlowTime%" NEQ "" smu-tool.exe -m --message=0x17 --arg0=%SlowTime%
-             * IF "%StapmTime%" NEQ "" smu-tool.exe -m --message=0x18 --arg0=%StapmTime%
-             * IF "%Tctl%" NEQ "" smu-tool.exe -m --message=0x19 --arg0=%Tctl%
-             * IF "%Current%" NEQ "" smu-tool.exe -m --message=0x1A --arg0=%Current%000
-             * IF "%MaxCurrent%" NEQ "" smu-tool.exe -m --message=0x1C --arg0=%MaxCurrent%000
-             */
-            if (i != 0)
+
+            // Skin temp limit in PMTable is in Celsius; settings store Celsius * 256 (Q8.8)
+            if (ApplySstLimit && SstLimit > 0 && TableInfo.SstLimitOffset > 0 &&
+                Math.Abs(Smu.ReadFloat(Address, TableInfo.SstLimitOffset) * 256f - SstLimit) >= 128f)
+            {
+                SendCommand.set_apu_skin_temp_limit(SstLimit);
+                reappliedCount++;
+            }
+
+            if (reappliedCount > 0 && ApplyGfxClk && GfxClk > 0)
             {
                 SendCommand.set_gfx_clk(GfxClk);
-                i++;
             }
-            //for (int j = 0; j < i; j++)
-            //{
-            //    if (Statuses[j] != Smu.Status.OK)
-            //    {
-            //        //MessageBox.Show($"{j:D}-Status: " + Statuses[j].ToString());
-            //    }
-            //}
+
             return true;
         }
+
         public bool ApplySettings()
         {
-            Smu RyzenAccess = new Smu(false);
+            bool allOk = true;
 
-            RyzenAccess.Initialize();
-
-            //String exe = Directory.GetCurrentDirectory() + "\\smu-tool\\smu-tool.exe";
-
-            int i = 0;
-            Smu.Status[] Statuses = new Smu.Status[8];
-
-            if (0 != StapmLimit)
+            if (ApplyStapmLimit && StapmLimit != 0)
             {
-                SendCommand.set_stapm_limit(StapmLimit);
+                if (SendCommand.set_stapm_limit(StapmLimit) != Smu.Status.OK) allOk = false;
             }
 
-            if (0 != FastLimit)
+            if (ApplyFastLimit && FastLimit != 0)
             {
-                SendCommand.set_fast_limit(FastLimit);
+                if (SendCommand.set_fast_limit(FastLimit) != Smu.Status.OK) allOk = false;
             }
 
-            if (0 != SlowLimit)
+            if (ApplySlowLimit && SlowLimit != 0)
             {
-                SendCommand.set_slow_limit(SlowLimit);
+                if (SendCommand.set_slow_limit(SlowLimit) != Smu.Status.OK) allOk = false;
             }
 
-            if (0 != SlowTime)
+            if (ApplySlowTime && SlowTime != 0)
             {
-                SendCommand.set_slow_time(SlowTime);
+                if (SendCommand.set_slow_time(SlowTime) != Smu.Status.OK) allOk = false;
             }
 
-            if (0 != StapmTime)
+            if (ApplyStapmTime && StapmTime != 0)
             {
-                SendCommand.set_stapm_time(StapmTime);
+                if (SendCommand.set_stapm_time(StapmTime) != Smu.Status.OK) allOk = false;
             }
 
-            if (0 != TctlTemp)
+            if (ApplyTctlTemp && TctlTemp != 0)
             {
-                SendCommand.set_tctl_temp(TctlTemp);
+                if (SendCommand.set_tctl_temp(TctlTemp) != Smu.Status.OK) allOk = false;
             }
 
-            if (0 != CurrentLimit)
+            if (ApplyCurrentLimit && CurrentLimit != 0)
             {
-                SendCommand.set_vrm_current(CurrentLimit);
+                if (SendCommand.set_vrm_current(CurrentLimit) != Smu.Status.OK) allOk = false;
             }
 
-            if (0 != MaxCurrentLimit)
+            if (ApplyMaxCurrentLimit && MaxCurrentLimit != 0)
             {
-                SendCommand.set_vrmmax_current(MaxCurrentLimit);
-            }
-            
-            for (int j = 0; j < i; j++)
-            {
-                if (Statuses[j] != Smu.Status.OK)
-                {
-                    //MessageBox.Show($"{j:D}-Status: " + Statuses[j].ToString());
-                    return false;
-                }
+                if (SendCommand.set_vrmmax_current(MaxCurrentLimit) != Smu.Status.OK) allOk = false;
             }
 
-            return true;
+            if (ApplySstLimit && SstLimit != 0)
+            {
+                if (SendCommand.set_apu_skin_temp_limit(SstLimit) != Smu.Status.OK) allOk = false;
+            }
+
+            if (ApplyGfxClk && GfxClk != 0)
+            {
+                if (SendCommand.set_gfx_clk(GfxClk) != Smu.Status.OK) allOk = false;
+            }
+
+            return allOk;
         }
     }
-    
 }

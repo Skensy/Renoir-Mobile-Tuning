@@ -35,18 +35,25 @@ namespace renoir_tuning_utility
 
         uint RdFchMisc(uint regadd, uint startbit, uint endbit)
         {
+            if (!IsInpOutDriverOpen())
+            {
+                return 0;
+            }
             UIntPtr p = (UIntPtr)(MISC_baseAddress + regadd);
             uint pdwPhysVal = 0;
             GetPhysLong(p, ref pdwPhysVal);
 
-            uint value = 0;
-            value = ((uint)((int)pdwPhysVal >> (int)startbit)) & (max_valuefrombits(endbit - startbit + 1));
+            uint value = (pdwPhysVal >> (int)startbit) & max_valuefrombits(endbit - startbit + 1);
             return value;
         }
 
         //done
         void WrFchMisc(uint regadd, uint Value, uint startbit, uint endbit)
         {
+            if (!IsInpOutDriverOpen())
+            {
+                return;
+            }
             UIntPtr p = (UIntPtr)(MISC_baseAddress + regadd);
             uint pdwPhysVal = 0;
             GetPhysLong(p, ref pdwPhysVal);
@@ -76,6 +83,10 @@ namespace renoir_tuning_utility
 
         void Cg1CfgUpdateReq()
         {
+            if (!IsInpOutDriverOpen())
+            {
+                return;
+            }
             UIntPtr p = (UIntPtr)(MISC_baseAddress + MiscClkCntl1);
             uint pdwPhysVal = 0;
             GetPhysLong(p, ref pdwPhysVal);
@@ -104,6 +115,10 @@ namespace renoir_tuning_utility
         }
         public void SetBclk(double BCLK)
         {
+            if (!IsInpOutDriverOpen())
+            {
+                return;
+            }
             DisableSsc();
             Cg1FbdivLoadEn();
             CG1PllFcw0IntOverride(BCLK);
@@ -112,17 +127,21 @@ namespace renoir_tuning_utility
 
         void CG1PllFcw0IntOverride(double BCLK)
         {
-            WrFchMisc(CGPllCfg3, calculate_bclk((int)BCLK), 4, 12);
-            int int_portion = (int)BCLK;
+            WrFchMisc(CGPllCfg3, calculate_bclk((int)Math.Floor(BCLK)), 4, 12);
+            double int_portion = Math.Floor(BCLK);
             double remainder = BCLK - int_portion;
             if (remainder > 0.0)
             {
-                int number_of_units = (int)(remainder / 0.0625);
+                int number_of_units = (int)Math.Round(remainder / 0.0625);
+                if (number_of_units > 15)
+                {
+                    number_of_units = 15;
+                }
                 WrFchMisc(CGPllCfg3, (uint)number_of_units, 25, 28);
             }
             else
             {
-                WrFchMisc(CGPllCfg3, 0, 23, 28);
+                WrFchMisc(CGPllCfg3, 0, 25, 28);
             }
         }
 
@@ -157,6 +176,10 @@ namespace renoir_tuning_utility
 
         public void SetBclk2(double BCLK)
         {
+            if (!IsInpOutDriverOpen())
+            {
+                return;
+            }
             // disable ssc
             uint pdwPhysVal = 0;
             GetPhysLong((UIntPtr)0xFED80E08, ref pdwPhysVal); // cpu.io.GetPhysLong((UIntPtr)0xFED80E08, out uint value);
